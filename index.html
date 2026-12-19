@@ -475,84 +475,69 @@ footer {position:absolute;bottom:calc(var(--foot) * .52 + var(--safe));width:100
 <canvas class="scenery pixel" id="stage" aria-hidden="true"></canvas>
 <script>
 'use strict';
-// Один общий счётчик. Только открытие опубликованной страницы добавляет просмотр.
+// Общий счётчик ByAvans. Новый id действует только для текущего открытия страницы.
 (() => {
-  const key = 'byavans_bio_83ab7165c9924c2b9f5d';
-  const base = 'https://countapi.mileshilliard.com/api/v1/';
+  const endpoint = 'https://byavans-views-egormorgun77-43no.onreza.app/views';
   const count = document.getElementById('count');
-  const published = location.hostname === 'byavans.github.io';
-  const period = 5000;
-  let needHit = published, pending = false, timer, failures = 0, lastStart = 0;
-
-  function display(n, title) {
+  let visit = location.hostname === 'byavans.github.io';
+  const started = Date.now();
+  function pageId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = 64 | (bytes[6] & 15);
+    bytes[8] = 128 | (bytes[8] & 63);
+    const hex = Array.from(bytes, b=>b.toString(16).padStart(2,'0')).join('');
+    return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  }
+  const id = pageId();
+  let active=false, timer, failures=0, last=0;
+  function show(n) {
+    const title = n == null ? 'Нет связи со счётчиком' : 'Всего просмотров';
     count.textContent = n == null ? '—' : n.toLocaleString('ru-RU');
     count.parentElement.title = title;
     count.setAttribute('aria-label', title + ' — ' + count.textContent);
   }
-
-  async function fetchCount(action) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 9000);
-    try {
-      const url = base + action + '/' + key + '?t=' + Date.now();
-      const res = await fetch(url, {
-        credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-        signal: controller.signal, keepalive: action === 'hit'
-      });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      const value = Number(data.value);
-      if ((data.key && data.key !== key) || !Number.isSafeInteger(value) || value < 1)
-        throw new Error('Invalid counter');
-      return value;
-    } finally { clearTimeout(timeout); }
-  }
-
-  function next(delay) {
-    clearTimeout(timer);
-    if (!document.hidden) timer = setTimeout(sync, delay);
-  }
   async function sync() {
-    if (pending) return;
-    pending = true;
+    if (active) return;
+    active = true;
     clearTimeout(timer);
-    lastStart = Date.now();
-    // Если браузер считает сеть отключённой, сначала проверяем доступность сервера.
+    last = Date.now();
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(), 12000);
     try {
-      if (needHit && navigator.onLine === false) await fetchCount('get');
-      let value;
-      if (needHit) {
-        needHit = false;
-        // Сервер мог уже записать визит. После обрыва повторяем только чтение.
-        value = await fetchCount('hit').catch(() => fetchCount('get'));
-      } else value = await fetchCount('get');
-      failures = 0;
-      display(value, 'Всего просмотров');
+      if (Date.now()-started > 3600000) visit=false;
+      const response = await fetch(endpoint,{
+        method:visit?'POST':'GET',body:visit?id:undefined,signal:controller.signal,
+        credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',keepalive:visit
+      });
+      if (!response.ok) throw new Error();
+      const {value}=await response.json();
+      if (!Number.isSafeInteger(value) || value<0) throw new Error();
+      visit=false;
+      failures=0;
+      show(value);
     } catch {
       failures++;
-      display(null, 'Нет связи со счётчиком');
+      show(null);
     } finally {
-      pending = false;
-      next(failures ? Math.min(30000, 2000 * 2 ** (failures - 1)) :
-        Math.max(1000, period - (Date.now() - lastStart)));
+      clearTimeout(timeout);
+      active=false;
+      const delay = failures ? Math.min(30000, 2000 * 2 ** (failures-1)) : 5000;
+      if (!document.hidden) timer=setTimeout(sync,delay);
     }
   }
-
   function start() {
-    const refresh = () => {
-      if (!document.hidden && Date.now() - lastStart > 500) sync();
-    };
-    document.addEventListener('visibilitychange', () => {
+    document.addEventListener('visibilitychange',()=>{
       if (document.hidden) clearTimeout(timer);
-      else if (!pending) sync();
+      else sync();
     });
-    window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', () => { if (!document.hidden) sync(); });
-    window.addEventListener('offline', () => display(null, 'Нет связи со счётчиком'));
+    window.addEventListener('focus',()=>{if (!document.hidden && Date.now()-last>1000) sync()});
+    window.addEventListener('pageshow',e=>{if(e.persisted) sync()});
+    window.addEventListener('online',()=>{if(!document.hidden) sync()});
+    window.addEventListener('offline',()=>show(null));
     sync();
   }
-  if (document.prerendering) document.addEventListener('prerenderingchange', start, {once:true});
+  if (document.prerendering) document.addEventListener('prerenderingchange',start,{once:true});
   else start();
 })();
 (() => {
